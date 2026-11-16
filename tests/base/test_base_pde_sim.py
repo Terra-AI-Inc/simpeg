@@ -1,6 +1,7 @@
 """Test for base PDE simulations."""
 
 import re
+from functools import cached_property
 import pymatsolver
 from simpeg.base import (
     with_property_mass_matrices,
@@ -8,6 +9,7 @@ from simpeg.base import (
     with_line_property_mass_matrices,
     BasePDESimulation,
     BaseHierarchicalElectricalSimulation,
+    BaseElectricalPDESimulation,
 )
 from simpeg import props, maps
 from simpeg.utils import PerformanceWarning
@@ -1567,3 +1569,37 @@ def test_unstructured_mesh():
     with pytest.raises(NotImplementedError):
         # should error on anything besides a discretize.base.BaseRegularMesh
         sim.MeSigmaI
+
+
+class _CachingElectricalSim(BaseElectricalPDESimulation):
+    """Electrical simulation with a cached property and a class level default."""
+
+    n_evaluated = 0
+    _class_default = None
+
+    @cached_property
+    def _expensive(self):
+        self.n_evaluated += 1
+        return self.n_evaluated
+
+    @property
+    def _clear_on_sigma_update(self):
+        return super()._clear_on_sigma_update + ["_expensive", "_class_default"]
+
+
+def test_sigma_update_clears_only_cached_values():
+    """Setting sigma deletes what was cached, without evaluating anything new."""
+    mesh = discretize.TensorMesh([4, 4])
+    sim = _CachingElectricalSim(mesh, sigma=np.ones(mesh.n_cells))
+    assert sim.n_evaluated == 0
+    assert sim._class_default is None
+
+    assert sim._expensive == 1
+    sim.sigma = 2 * np.ones(mesh.n_cells)
+    assert sim.n_evaluated == 1
+    assert "_expensive" not in vars(sim)
+    assert sim._expensive == 2
+
+    sim.rho = np.ones(mesh.n_cells)
+    assert sim.n_evaluated == 2
+    assert sim._class_default is None
